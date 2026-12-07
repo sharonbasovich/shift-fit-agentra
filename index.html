@@ -1,0 +1,92 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shift Fit · Volunteer desk</title>
+<style>
+:root{color-scheme:dark;--ink:#f1f7e9;--muted:#c2d3c7;--acid:#d6ff8e;--line:#3c5849;--bg:#11241a;--panel:#172f22;font:16px/1.5 system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}main{max-width:61rem;margin:auto;padding:clamp(1rem,4vw,3rem)} header{border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:.75rem;padding-bottom:.875rem;flex-wrap:wrap}h1,h2,p{margin:0}h1{font-size:clamp(2.45rem,7vw,5.5rem);line-height:.98;letter-spacing:-.065em;margin:.8rem 0 1rem}.tag{font:700 .8rem/1.3 ui-monospace,monospace;letter-spacing:.05em;color:var(--acid)}.intro{max-width:38rem;color:var(--muted)} .hero{padding:2.5rem 0 1.5rem} .grid{display:grid;grid-template-columns:1.2fr 1fr;gap:1rem}.panel{padding:1.25rem;border:1px solid var(--line);border-radius:16px;background:var(--panel);min-width:0}.stat{font-size:2.4rem;font-weight:800;letter-spacing:-.045em;color:var(--acid)}ol,ul{padding-left:1.3rem}li{padding:.35rem 0}button{border:1px solid var(--line);border-radius:9px;padding:.7rem 1rem;font:inherit;font-weight:750;background:var(--acid);color:#102119;cursor:pointer;min-height:44px}button.alt{color:var(--ink);background:transparent}button:disabled{opacity:.65;cursor:default}button:focus-visible,summary:focus-visible{outline:3px solid white;outline-offset:3px}.actions{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:1.25rem}.note{font-size:.88rem;color:var(--muted)}.gap{color:#ffd19a;font-weight:750}.live{margin-top:.8rem;color:var(--muted)}summary{cursor:pointer}details{margin-top:1rem}
+@media(max-width:44rem){.grid{grid-template-columns:1fr}.hero{padding:1.5rem 0 1.15rem}}
+@media(prefers-reduced-motion:no-preference){button{transition:background-color .16s ease}button:not(:disabled):hover{background:#e7ffbd}button.alt:not(:disabled):hover{background:#2b4b39}}
+</style>
+<main>
+<header><span class="tag">SHIFT FIT / VOLUNTEER DESK</span><span class="note">Offline demo · fictional roster</span></header>
+<section class="hero"><p class="tag">SAME ROSTER. BETTER COVERAGE.</p><h1>Keep both posts<br> covered.</h1><p class="intro">If the only available runner takes the desk, the runner post goes empty. Shift Fit proposes a different plan and shows what changes when a coordinator says no.</p></section>
+<div class="grid">
+<section class="panel" aria-labelledby="plan-title"><h2 id="plan-title">Proposed coverage</h2><p id="stat" class="stat"></p><ol id="assignments"></ol><p id="live" class="live" role="status"></p><div class="actions"><button id="veto" type="button" aria-pressed="false">Veto Alex as runner</button><button id="reset" class="alt" type="button">Restore baseline</button></div></section>
+<section class="panel" aria-labelledby="roster-title"><h2 id="roster-title">What the planner knows</h2><ul><li><b>Alex:</b> trained for both, available for both.</li><li><b>Blair:</b> desk-trained and available for the desk.</li><li><b>Casey:</b> runner-trained, not available for the runner shift.</li></ul><p class="note">A desk-first greedy assignment fills 1 of 2 posts on this same roster.</p><details><summary>How the planner decides</summary><p class="note">Training, availability and coordinator vetoes are hard rules. It fills as many posts as possible, then uses a tiny model trained on fictional examples to break ties. It never sends assignments or scores real people.</p></details></section>
+</div>
+</main>
+<script type="module">
+// Candidate agent: offline shift triage for small volunteer teams.
+const roles = ['desk', 'stock', 'runner'];
+function features(slot,p) {
+  return [1, p.trained.includes(slot.role) ? 1 : 0,
+    p.prefers.includes(slot.role) ? 1 : 0, Math.min(p.prior,4)/4,
+    p.walkMinutes/30];
+}
+const scenarios = [
+ ['desk',1,1,0,5,1],['desk',1,0,0,9,1],['desk',1,1,4,24,0],
+ ['stock',1,1,1,6,1],['stock',1,0,4,25,0],['runner',1,1,1,12,1],
+ ['runner',1,0,3,21,0],['desk',0,1,0,4,0],['stock',0,1,0,2,0],
+ ['runner',1,0,0,8,1],['stock',1,0,2,29,0],['desk',1,1,2,10,1],
+];
+const logistic = x => 1/(1+Math.exp(-x));
+function trainSynthetic() {
+  const w = [0,0,0,0,0];
+  for(let epoch=0;epoch<320;epoch++) {
+    const grad = [0,0,0,0,0];
+    for(const [,trained,prefer,prior,walk,target] of scenarios){
+      const x=[1,trained,prefer,prior/4,walk/30];
+      const err=logistic(x.reduce((a,v,i)=>a+v*w[i],0))-target;
+      x.forEach((v,i)=>grad[i]+=err*v);
+    }
+    grad.forEach((v,i)=>w[i]-=.4*(v/scenarios.length + (i ? .01*w[i] : 0)));
+  }
+  return w;
+}
+const w=trainSynthetic();
+function syntheticReadiness(slot,p){
+  return logistic(features(slot,p).reduce((a,v,i)=>a+v*w[i],0));
+}
+function choosePlan(slots,people,{reject=[]}={}) {
+  if(!Array.isArray(slots)||!Array.isArray(people)||slots.length>8||people.length>10) throw new RangeError('Only small rosters supported');
+  if(new Set(slots.map(s=>s.id)).size!==slots.length ||new Set(people.map(p=>p.id)).size!==people.length) throw new TypeError('IDs must be unique');
+  if(slots.some(s=>!roles.includes(s.role)||!Number.isInteger(s.block)||s.block<0)||people.some(p=>!Number.isFinite(p.walkMinutes)||p.walkMinutes<0||p.walkMinutes>30||!Number.isInteger(p.prior)||p.prior<0||!Array.isArray(p.trained)||!Array.isArray(p.prefers)||!Array.isArray(p.blocks))) throw new TypeError('Invalid roster fields');
+  const denied=new Set(reject.map(([s,p])=>JSON.stringify([s,p])));
+  const memo=new Map();
+  let expanded=0;
+  function solve(i,used){
+    if(i===slots.length)return {filled:0,score:0,assignment:[]};
+    const key=i+':'+used;
+    if(memo.has(key))return memo.get(key);
+    expanded++;
+    const slot=slots[i];
+    const remainder=solve(i+1,used);
+    let best={...remainder,assignment:[{slot:slot.id,person:null,readiness:null},...remainder.assignment]};
+    people.forEach((p,j)=>{
+      if(used&(1<<j)||!p.trained.includes(slot.role)||!p.blocks.includes(slot.block)||denied.has(JSON.stringify([slot.id,p.id])))return;
+      const tail=solve(i+1,used|(1<<j)), score=syntheticReadiness(slot,p);
+      const next={filled:tail.filled+1,score:tail.score+score,assignment:[{slot:slot.id,person:p.id,readiness:score},...tail.assignment]};
+      if(next.filled>best.filled || next.filled===best.filled && next.score>best.score+1e-9)best=next;
+    });
+    memo.set(key,best);
+    return best;
+  }
+  return {...solve(0,0),statesExpanded:expanded};
+}
+
+const slots=[{id:'Desk',role:'desk',block:1},{id:'Runner',role:'runner',block:2}];
+const people=[
+ {id:'Alex',trained:['desk','runner'],prefers:['desk'],blocks:[1,2],walkMinutes:4,prior:0},
+ {id:'Blair',trained:['desk'],prefers:[],blocks:[1],walkMinutes:8,prior:0},
+ {id:'Casey',trained:['runner'],prefers:['runner'],blocks:[1],walkMinutes:1,prior:0}
+];
+let veto=false;
+const stat=document.querySelector('#stat'), list=document.querySelector('#assignments'), live=document.querySelector('#live'), b=document.querySelector('#veto');
+function paint(speak){
+ const plan=choosePlan(slots,people,{reject:veto?[['Runner','Alex']]:[]});
+ stat.textContent=plan.filled+' / 2 filled';
+ list.replaceChildren(...plan.assignment.map(({slot,person})=>{const li=document.createElement('li');li.textContent=slot+': '+(person||'Uncovered');if(!person)li.className='gap';return li;}));
+ b.setAttribute('aria-pressed',String(veto));
+ if(speak)live.textContent=veto?'1 of 2 filled. Runner uncovered after the veto.':'2 of 2 filled. Baseline restored.';
+}
+b.addEventListener('click',()=>{veto=!veto;paint(true);});document.querySelector('#reset').addEventListener('click',()=>{veto=false;paint(true);});paint(false);
+</script></html>
